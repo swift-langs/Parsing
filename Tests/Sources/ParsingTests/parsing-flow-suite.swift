@@ -15,5 +15,6 @@ enum ParsingTestSuite {
         structuredParserGrammarSuite
         structuredParserRequiredAnchorSuite
         parserInvarianceSuite
+        parsingStressSuite
     }
 }

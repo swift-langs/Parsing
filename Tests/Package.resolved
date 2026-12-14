@@ -1,10 +1,10 @@
 {
-  "originHash" : "3804bcb124a33e522e072c2f2f1ded53dbc2c0cfe1183455d8349becff2e048a",
+  "originHash" : "6d0f18a2133d5066c71fee28461ab86015a0dde1538b69827560d2fd29e80c4a",
   "pins" : [
     {
       "identity" : "atomos",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-lco/Atomos.git",
+      "location" : "https://github.com/leviouwendijk/Atomos.git",
       "state" : {
         "branch" : "master",
         "revision" : "d82fd2ccb56f9fafbb079435c4d70ff5207bfe8c"
@@ -13,7 +13,7 @@
     {
       "identity" : "dsl",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-dsl/DSL.git",
+      "location" : "https://github.com/leviouwendijk/DSL.git",
       "state" : {
         "branch" : "master",
         "revision" : "14b60217f2e8d6c94e9869ec6f81697aa416c55d"
@@ -67,7 +67,7 @@
     {
       "identity" : "schema",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-lco/Schema.git",
+      "location" : "https://github.com/leviouwendijk/Schema.git",
       "state" : {
         "branch" : "master",
         "revision" : "e45634af56b8f5ffe8a12a2922675e713dc38190"
