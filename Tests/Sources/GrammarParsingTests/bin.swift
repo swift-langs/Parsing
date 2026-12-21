@@ -110,6 +110,38 @@ enum GrammarParsingTestCLI {
                                  "failure at second assignment equals")
             }
         }
+        Test("a failure lists everything that could have come there") {
+            let grammar = try Grammar.Language(name: "fields", start: "root", productions: [
+                .init(name: "root", expression: .sequence([
+                    .literal("{"),
+                    .repeat0(.choice([
+                        .sequence([.literal("a"), .literal("="), .symbol(.terminal("word"))]),
+                        .sequence([.literal("b"), .literal("="), .symbol(.terminal("word"))])
+                    ])),
+                    .literal("}")
+                ]))
+            ], terminals: [
+                .init(name: "word", pattern: .regex("[a-z]+"))
+            ], extras: [.pattern("[ ]+")], word: "word")
+            let compiled = try GrammarParser(language: grammar)
+            do {
+                _ = try compiled.parse("{ a = x c = y }")
+                try Expect.true(false, "an unknown field must fail")
+            } catch GrammarParser.Failure.syntax(let diagnostic) {
+                try Expect.equal(diagnostic.utf8Range?.lowerBound.offset, 8, "at the unknown field")
+                try Expect.equal(
+                    diagnostic.message,
+                    "Expected literal 'a' or literal 'b' or literal '}'",
+                    "the fields the repetition could have read, and the end"
+                )
+            }
+            do {
+                _ = try compiled.parse("{ a = }")
+                try Expect.true(false, "a missing value must fail")
+            } catch GrammarParser.Failure.syntax(let diagnostic) {
+                try Expect.equal(diagnostic.message, "Expected terminal 'word'", "the furthest place wins")
+            }
+        }
         Test("unrecognized scalar is returned as lexical failure") {
             let compiled = try GrammarParser(language: language())
             do {

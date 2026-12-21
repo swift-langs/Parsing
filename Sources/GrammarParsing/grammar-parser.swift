@@ -64,7 +64,7 @@ public struct GrammarParser: Sendable {
 
     /// A standard Parsing.TokenParser, consuming the grammar's canonical LexingResult.
     public func parser() -> AnyTokenParser<Node> {
-        production(language.start)
+        production(language.start, Expectations())
     }
 
     public func parse(_ source: String, filePath: String? = nil) throws -> Node {
@@ -73,27 +73,28 @@ public struct GrammarParser: Sendable {
             throw Failure.lexical(error)
         }
         let cursor = TokenCursor(lexing: lexed, selection: .significant, filePath: filePath)
-        switch parser().parse(cursor) {
+        let expectations = Expectations()
+        switch production(language.start, expectations).parse(cursor) {
         case .failure(let diagnostic):
-            throw Failure.syntax(diagnostic)
+            throw Failure.syntax(expectations.diagnostic(replacing: diagnostic))
         case .success(let node, let next):
             guard next.isEOF else {
-                throw Failure.syntax(Diagnostic(
+                throw Failure.syntax(expectations.diagnostic(replacing: Diagnostic(
                     "Unexpected trailing grammar tokens",
                     range: next.currentRange,
                     utf8Range: next.currentUTF8Range
-                ))
+                )))
             }
             return node
         }
     }
 
-    private func production(_ name: String) -> AnyTokenParser<Node> {
+    private func production(_ name: String, _ expectations: Expectations) -> AnyTokenParser<Node> {
         AnyTokenParser { cursor in
             guard let definition = language.production(named: name) else {
                 return .failure(Diagnostic("Undefined production '\(name)'", committed: true))
             }
-            switch expression(definition.expression).parse(cursor) {
+            switch expression(definition.expression, expectations).parse(cursor) {
             case .failure(let diagnostic):
                 return .failure(diagnostic)
             case .success(let children, let next):
@@ -109,12 +110,12 @@ public struct GrammarParser: Sendable {
         }
     }
 
-    private func expression(_ value: Grammar.Expression) -> AnyTokenParser<[Node]> {
+    private func expression(_ value: Grammar.Expression, _ expectations: Expectations) -> AnyTokenParser<[Node]> {
         switch value {
         case .blank:
             return AnyTokenParser { .success([], $0) }
         case .literal(let text):
-            return terminal(expected: "literal '\(text)'", accepts: { _, raw in raw == text })
+            return terminal(expectations, expected: "literal '\(text)'", accepts: { _, raw in raw == text })
         case .pattern(let pattern):
             guard let regex = inlinePatterns[pattern] else {
                 return AnyTokenParser { cursor in
@@ -122,7 +123,7 @@ public struct GrammarParser: Sendable {
                                         utf8Range: cursor.currentUTF8Range, committed: true))
                 }
             }
-            return terminal(expected: "pattern '\(pattern)'", accepts: { _, raw in
+            return terminal(expectations, expected: "pattern '\(pattern)'", accepts: { _, raw in
                 let range = NSRange(location: 0, length: (raw as NSString).length)
                 guard let result = regex.firstMatch(in: raw, options: [.anchored], range: range) else {
                     return false
@@ -130,11 +131,11 @@ public struct GrammarParser: Sendable {
                 return result.range == range
             })
         case .symbol(.terminal(let name)):
-            return terminal(expected: "terminal '\(name)'", accepts: { found, _ in found == name })
+            return terminal(expectations, expected: "terminal '\(name)'", accepts: { found, _ in found == name })
         case .symbol(.production(let name)):
-            return production(name).map { [$0] }
+            return production(name, expectations).map { [$0] }
         case .sequence(let children):
-            let parts = children.map(expression)
+            let parts = children.map { expression($0, expectations) }
             return AnyTokenParser { cursor in
                 var current = cursor
                 var all: [Node] = []
@@ -150,7 +151,7 @@ public struct GrammarParser: Sendable {
                 return .success(all, current)
             }
         case .choice(let children):
-            let alternatives = children.map(expression)
+            let alternatives = children.map { expression($0, expectations) }
             return AnyTokenParser { cursor in
                 var best: Diagnostic?
                 for alternative in alternatives {
@@ -171,13 +172,13 @@ public struct GrammarParser: Sendable {
                 ))
             }
         case .optional(let child):
-            return expression(child).optional().map { $0 ?? [] }
+            return expression(child, expectations).optional().map { $0 ?? [] }
         case .repeat0(let child):
-            return repeated(expression(child), min: 0)
+            return repeated(expression(child, expectations), min: 0)
         case .repeat1(let child):
-            return repeated(expression(child), min: 1)
+            return repeated(expression(child, expectations), min: 1)
         case .field(let name, let child):
-            return expression(child).map { $0.map { $0.withField(name) } }
+            return expression(child, expectations).map { $0.map { $0.withField(name) } }
         case .precedence:
             return AnyTokenParser { cursor in
                 .failure(Diagnostic("Native precedence is not compiled",
@@ -223,12 +224,14 @@ public struct GrammarParser: Sendable {
     }
 
     private func terminal(
+        _ expectations: Expectations,
         expected: String,
         accepts: @Sendable @escaping (String, String) -> Bool
     ) -> AnyTokenParser<[Node]> {
         AnyTokenParser { cursor in
             guard case .grammar_terminal(let name, let raw)? = cursor.peek(),
                   accepts(name, raw) else {
+                expectations.record(expected, at: cursor)
                 return .failure(Diagnostic(
                     "Expected \(expected)",
                     range: cursor.currentRange,
@@ -275,5 +278,46 @@ public struct GrammarParser: Sendable {
         default:
             break
         }
+    }
+}
+
+/// What was expected at the furthest place any alternative reached. A failed alternative stops a
+/// repetition without an error, so its expectations would be lost; this keeps them, so that an
+/// error lists everything that could have come there: "Expected 'details' or 'resolvable' or '}'".
+private final class Expectations: @unchecked Sendable {
+    private let lock = NSLock()
+    private var offset = -1
+    private var range: PositionRange?
+    private var utf8Range: Range<Position.Offset<Position.Unit.UTF8>>?
+    private var expected: [String] = []
+
+    func record(_ what: String, at cursor: TokenCursor) {
+        let at = cursor.currentUTF8Range?.lowerBound.offset ?? -1
+        lock.lock()
+        defer { lock.unlock() }
+        if at > offset {
+            offset = at
+            range = cursor.currentRange
+            utf8Range = cursor.currentUTF8Range
+            expected = []
+        }
+        if at == offset, !expected.contains(what) {
+            expected.append(what)
+        }
+    }
+
+    /// The furthest expectations, unless the failure is committed or got further.
+    func diagnostic(replacing failure: Diagnostic) -> Diagnostic {
+        lock.lock()
+        defer { lock.unlock() }
+        let failed = failure.utf8Range?.lowerBound.offset ?? -1
+        guard !failure.committed, !expected.isEmpty, offset >= failed else {
+            return failure
+        }
+        return Diagnostic(
+            "Expected " + expected.joined(separator: " or "),
+            range: range,
+            utf8Range: utf8Range
+        )
     }
 }
