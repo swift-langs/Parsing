@@ -105,12 +105,23 @@ public struct GrammarParser: Sendable {
         )
     }
 
+    /// A production's parser, built the first time it is entered in a parse and reused after:
+    /// building it again for every entry, line and value was most of the parser's allocations.
     private func production(_ name: String, _ expectations: Expectations) -> AnyTokenParser<Node> {
         AnyTokenParser { cursor in
-            guard let definition = language.production(named: name) else {
-                return .failure(Diagnostic("Undefined production '\(name)'", committed: true))
+            expectations.production(name) { built(name, expectations) }.parse(cursor)
+        }
+    }
+
+    private func built(_ name: String, _ expectations: Expectations) -> AnyTokenParser<Node> {
+        guard let definition = language.production(named: name) else {
+            return AnyTokenParser { _ in
+                .failure(Diagnostic("Undefined production '\(name)'", committed: true))
             }
-            switch expression(definition.expression, expectations).parse(cursor) {
+        }
+        let body = expression(definition.expression, expectations)
+        return AnyTokenParser { cursor in
+            switch body.parse(cursor) {
             case .failure(let diagnostic):
                 return .failure(diagnostic)
             case .success(let children, let next):
@@ -302,6 +313,26 @@ private final class Expectations: @unchecked Sendable {
     private var offset = -1
     private var utf8Range: Range<Position.Offset<Position.Unit.UTF8>>?
     private var expected: [String] = []
+    /// The productions built so far in this parse, by name.
+    private var productions: [String: AnyTokenParser<GrammarParser.Node>] = [:]
+
+    func production(
+        _ name: String,
+        build: () -> AnyTokenParser<GrammarParser.Node>
+    ) -> AnyTokenParser<GrammarParser.Node> {
+        lock.lock()
+        if let found = productions[name] {
+            lock.unlock()
+            return found
+        }
+        lock.unlock()
+        let parser = build()
+        lock.lock()
+        defer { lock.unlock() }
+        if let found = productions[name] { return found }
+        productions[name] = parser
+        return parser
+    }
 
     func record(_ what: String, at cursor: TokenCursor) {
         let at = cursor.currentUTF8Range?.lowerBound.offset ?? -1
