@@ -4,7 +4,12 @@ import Position
 public struct TokenCursor: Sendable {
     public let tokens: [Token]
     public let locatedTokens: [LocatedToken]?
-    public let textMap: Position.TextMap?
+    /// Line and column for byte offsets: made the first time a position is asked for, which is
+    /// mostly an error. A parse that succeeds never needs it, and it costs a pass over the source.
+    public var textMap: Position.TextMap? {
+        lazyTextMap.value
+    }
+    private let lazyTextMap: LazyTextMap
     public let lexedTokens: [LexedToken]?
     public let lineTable: LineTable?
     public let filePath: String?
@@ -15,7 +20,7 @@ public struct TokenCursor: Sendable {
     init(legacy_tokens: [Token], line_map: [Int]?, filePath: String?) {
         self.tokens = legacy_tokens
         self.locatedTokens = nil
-        self.textMap = nil
+        self.lazyTextMap = LazyTextMap(source: nil)
         self.lexedTokens = nil
         self.lineTable = nil
         self.filePath = filePath
@@ -31,7 +36,7 @@ public struct TokenCursor: Sendable {
         let selected = lexing.select(selection)
         self.tokens = selected.map(\.token)
         self.locatedTokens = selected
-        self.textMap = Position.TextMap(source: lexing.source)
+        self.lazyTextMap = LazyTextMap(source: lexing.source)
         self.lexedTokens = nil
         self.lineTable = nil
         self.filePath = filePath
@@ -47,7 +52,7 @@ public struct TokenCursor: Sendable {
         self.lexedTokens = lexedTokens
         self.lineTable = source.map(LineTable.init(text:))
         self.locatedTokens = nil
-        self.textMap = source.map(Position.TextMap.init(source:))
+        self.lazyTextMap = LazyTextMap(source: source)
         self.filePath = filePath
         self.legacyLineMap = nil
     }
@@ -61,7 +66,7 @@ public struct TokenCursor: Sendable {
         self.lexedTokens = lexedTokens
         self.lineTable = lineTable
         self.locatedTokens = nil
-        self.textMap = nil
+        self.lazyTextMap = LazyTextMap(source: nil)
         self.filePath = filePath
         self.legacyLineMap = nil
     }
@@ -262,4 +267,26 @@ public struct TokenCursor: Sendable {
     }
 
 
+}
+
+/// A text map made on first use and shared by every copy of the cursor.
+private final class LazyTextMap: @unchecked Sendable {
+    private let source: String?
+    private let lock = NSLock()
+    private var made = false
+    private var map: Position.TextMap?
+
+    init(source: String?) {
+        self.source = source
+    }
+
+    var value: Position.TextMap? {
+        lock.lock()
+        defer { lock.unlock() }
+        if !made {
+            map = source.map(Position.TextMap.init(source:))
+            made = true
+        }
+        return map
+    }
 }
