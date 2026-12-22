@@ -25,7 +25,7 @@
       "location" : "https://github.com/swift-langs/Grammar.git",
       "state" : {
         "branch" : "master",
-        "revision" : "44d68ca80d2ac5cf197bec66746d720136f19866"
+        "revision" : "5c973b395bb02c95ae04d8ca0f2205898c7516b5"
       }
     },
     {
@@ -34,7 +34,7 @@
       "location" : "https://github.com/swift-langs/Lexing.git",
       "state" : {
         "branch" : "master",
-        "revision" : "8af7b5e20aaf123d2908662c238ac5507c68298c"
+        "revision" : "94f2821ff62503b71c345b8c087044d173390350"
       }
     },
     {

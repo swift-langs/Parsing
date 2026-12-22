@@ -76,17 +76,33 @@ public struct GrammarParser: Sendable {
         let expectations = Expectations()
         switch production(language.start, expectations).parse(cursor) {
         case .failure(let diagnostic):
-            throw Failure.syntax(expectations.diagnostic(replacing: diagnostic))
+            throw Failure.syntax(Self.located(expectations.diagnostic(replacing: diagnostic), in: cursor))
         case .success(let node, let next):
             guard next.isEOF else {
-                throw Failure.syntax(expectations.diagnostic(replacing: Diagnostic(
+                throw Failure.syntax(Self.located(expectations.diagnostic(replacing: Diagnostic(
                     "Unexpected trailing grammar tokens",
                     range: next.currentRange,
                     utf8Range: next.currentUTF8Range
-                )))
+                )), in: cursor))
             }
             return node
         }
+    }
+
+    /// Failed alternatives carry only their byte range: most are discarded, and a line and column
+    /// for each was most of the parser's time. The reported one gets its line and column here.
+    private static func located(_ diagnostic: Diagnostic, in cursor: TokenCursor) -> Diagnostic {
+        guard diagnostic.range == nil, let bytes = diagnostic.utf8Range, let textMap = cursor.textMap,
+              let range = try? textMap.legacyRange(bytes) else {
+            return diagnostic
+        }
+        return Diagnostic(
+            diagnostic.message,
+            severity: diagnostic.severity,
+            range: range,
+            utf8Range: bytes,
+            committed: diagnostic.committed
+        )
     }
 
     private func production(_ name: String, _ expectations: Expectations) -> AnyTokenParser<Node> {
@@ -228,15 +244,12 @@ public struct GrammarParser: Sendable {
         expected: String,
         accepts: @Sendable @escaping (String, String) -> Bool
     ) -> AnyTokenParser<[Node]> {
-        AnyTokenParser { cursor in
+        let message = "Expected \(expected)"
+        return AnyTokenParser { cursor in
             guard case .grammar_terminal(let name, let raw)? = cursor.peek(),
                   accepts(name, raw) else {
                 expectations.record(expected, at: cursor)
-                return .failure(Diagnostic(
-                    "Expected \(expected)",
-                    range: cursor.currentRange,
-                    utf8Range: cursor.currentUTF8Range
-                ))
+                return .failure(Diagnostic(message, utf8Range: cursor.currentUTF8Range))
             }
             var next = cursor
             next.advance()
@@ -287,7 +300,6 @@ public struct GrammarParser: Sendable {
 private final class Expectations: @unchecked Sendable {
     private let lock = NSLock()
     private var offset = -1
-    private var range: PositionRange?
     private var utf8Range: Range<Position.Offset<Position.Unit.UTF8>>?
     private var expected: [String] = []
 
@@ -297,7 +309,6 @@ private final class Expectations: @unchecked Sendable {
         defer { lock.unlock() }
         if at > offset {
             offset = at
-            range = cursor.currentRange
             utf8Range = cursor.currentUTF8Range
             expected = []
         }
@@ -316,7 +327,6 @@ private final class Expectations: @unchecked Sendable {
         }
         return Diagnostic(
             "Expected " + expected.joined(separator: " or "),
-            range: range,
             utf8Range: utf8Range
         )
     }
