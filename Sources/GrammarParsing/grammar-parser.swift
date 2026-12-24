@@ -28,6 +28,15 @@ public struct GrammarParser: Sendable {
             self.range = range
         }
 
+        func isCounted(as member: Grammar.Count.Member) -> Bool {
+            switch member {
+            case .field(let name): field == name
+            // A literal's node has the name of the token it was read as.
+            case .symbol(.production(let name)): text == nil && self.name == name
+            case .symbol(.terminal(let name)): text != nil && self.name == name
+            }
+        }
+
         func withField(_ name: String) -> Self {
             Self(name: self.name, field: name, text: text,
                  children: children, range: range)
@@ -132,9 +141,43 @@ public struct GrammarParser: Sendable {
                         committed: true
                     ))
                 }
-                return .success(Node(name: name, children: children, range: range), next)
+                let node = Node(name: name, children: children, range: range)
+                if let violation = Self.violation(of: definition.counts, in: node) {
+                    return .failure(violation)
+                }
+                return .success(node, next)
             }
         }
+    }
+
+    /// The first member that occurs too often, at its place, or else one that is missing, at the node.
+    /// Committed: the text is read, so another alternative or the end of a repetition isn't the answer.
+    private static func violation(of counts: [Grammar.Count], in node: Node) -> Diagnostic? {
+        guard !counts.isEmpty else { return nil }
+        var tooMany: (message: String, range: Range<Position.Offset<Position.Unit.UTF8>>)?
+        var missing: String?
+        for count in counts {
+            let found = node.children.filter { $0.isCounted(as: count.member) }
+            if let maximum = count.maximum, found.count > maximum {
+                let extra = found[maximum]
+                if tooMany.map({ extra.range.lowerBound.offset < $0.range.lowerBound.offset }) ?? true {
+                    tooMany = (
+                        maximum == 1
+                            ? "Second \(count.label) in \(node.name)"
+                            : "More than \(maximum) times \(count.label) in \(node.name)",
+                        extra.range
+                    )
+                }
+            } else if found.count < count.minimum, missing == nil {
+                missing = count.minimum == 1
+                    ? "\(node.name) needs \(count.label)"
+                    : "\(node.name) needs \(count.label) at least \(count.minimum) times"
+            }
+        }
+        if let tooMany {
+            return Diagnostic(tooMany.message, utf8Range: tooMany.range, committed: true)
+        }
+        return missing.map { Diagnostic($0, utf8Range: node.range, committed: true) }
     }
 
     private func expression(_ value: Grammar.Expression, _ expectations: Expectations) -> AnyTokenParser<[Node]> {

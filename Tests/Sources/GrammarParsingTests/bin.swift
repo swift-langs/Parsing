@@ -3,6 +3,7 @@ import Foundation
 import enum Grammar.Grammar
 import GrammarParsing
 import GrammarSyntax
+import Parsing
 import Position
 import Syntax
 import SyntaxLSP
@@ -142,6 +143,32 @@ enum GrammarParsingTestCLI {
                 try Expect.equal(diagnostic.message, "Expected terminal 'word'", "the furthest place wins")
             }
         }
+        Test("counts are checked where a production ends") {
+            let compiled = try GrammarParser(language: countedLanguage())
+            func failure(_ source: String) throws -> Diagnostic {
+                let result = Result { try compiled.parse(source) }
+                guard case .failure(GrammarParser.Failure.syntax(let diagnostic)) = result else {
+                    throw CountFailure.unexpected(source)
+                }
+                return diagnostic
+            }
+            let entries = try compiled.parse("entry { tag b id = a tag c }\nentry { id = d tag e }")
+            try Expect.equal(entries.children.count, 2, "any order, any number of tags")
+
+            let second = try failure("entry { id = a tag b id = c id = d }")
+            try Expect.equal(second.message, "Second id in entry", "one too many")
+            try Expect.equal(second.utf8Range?.lowerBound.offset, 26, "at the second value")
+            try Expect.true(second.range != nil, "with its line and column")
+
+            let missing = try failure("entry { id = a tag b }\nentry { tag c }")
+            try Expect.equal(missing.message, "entry needs id", "missing")
+            try Expect.equal(missing.utf8Range?.lowerBound.offset, 23, "at the second entry")
+
+            try Expect.equal(try failure("entry { id = a }").message, "entry needs a tag", "the label as written")
+            try Expect.equal(
+                try failure("entry { tag a id = b tag c tag d }").message, "More than 2 times a tag in entry", "a higher limit"
+            )
+        }
         Test("unrecognized scalar is returned as lexical failure") {
             let compiled = try GrammarParser(language: language())
             do {
@@ -172,6 +199,32 @@ enum GrammarParsingTestCLI {
                 try Expect.true(false, "precedence requires a dedicated native lowering")
             } catch GrammarParser.Failure.unsupported_precedence {}
         }
+    }
+
+    private enum CountFailure: Swift.Error { case unexpected(String) }
+
+    private static func countedLanguage() throws -> Grammar.Language {
+        try Grammar.Language(name: "counted", start: "file", productions: [
+            .init(name: "file", expression: .repeat0(.symbol(.production("entry")))),
+            .init(
+                name: "entry",
+                expression: .sequence([
+                    .literal("entry"), .literal("{"),
+                    .repeat0(.choice([
+                        .sequence([.literal("id"), .literal("="), .field("id", .symbol(.terminal("word")))]),
+                        .symbol(.production("tag"))
+                    ])),
+                    .literal("}")
+                ]),
+                counts: [
+                    .init(.field("id"), minimum: 1, maximum: 1),
+                    .init(.symbol(.production("tag")), label: "a tag", minimum: 1, maximum: 2)
+                ]
+            ),
+            .init(name: "tag", expression: .sequence([.literal("tag"), .symbol(.terminal("word"))]))
+        ], terminals: [
+            .init(name: "word", pattern: .regex("[a-z]+"))
+        ], extras: [.pattern("[ \\n]+")], word: "word")
     }
 
     private static func emojiLanguage() throws -> Grammar.Language {
