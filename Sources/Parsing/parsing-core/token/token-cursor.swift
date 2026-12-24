@@ -81,6 +81,20 @@ public struct TokenCursor: Sendable {
         index < tokens.count ? tokens[index] : nil
     }
 
+    /// Whether a newline stands between the previous token and this one, in a cursor made from a
+    /// `LexingResult`. Only the text between the two is looked at.
+    public var startsLine: Bool {
+        guard index > 0, let locatedTokens, index < locatedTokens.count,
+              let utf8 = lazyTextMap.source?.utf8 else {
+            return false
+        }
+        let from = locatedTokens[index - 1].range.upperBound.offset
+        let to = locatedTokens[index].range.lowerBound.offset
+        guard from < to else { return false }
+        let start = utf8.index(utf8.startIndex, offsetBy: from)
+        return utf8[start..<utf8.index(start, offsetBy: to - from)].contains(UInt8(ascii: "\n"))
+    }
+
     @inlinable
     public mutating func advance() {
         if index < tokens.count {
@@ -271,7 +285,7 @@ public struct TokenCursor: Sendable {
 
 /// A text map made on first use and shared by every copy of the cursor.
 private final class LazyTextMap: @unchecked Sendable {
-    private let source: String?
+    let source: String?
     private let lock = NSLock()
     private var made = false
     private var map: Position.TextMap?

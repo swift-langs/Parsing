@@ -127,6 +127,8 @@ public struct GrammarSyntaxProjection: Sendable {
         case .optional(let child), .repeat0(let child), .repeat1(let child),
              .precedence(_, _, let child):
             collectNames(child, into: &names)
+        case .statements:
+            collectNames(expression.plain, into: &names)
         default:
             break
         }

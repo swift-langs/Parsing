@@ -169,6 +169,39 @@ enum GrammarParsingTestCLI {
                 try failure("entry { tag a id = b tag c tag d }").message, "More than 2 times a tag in entry", "a higher limit"
             )
         }
+        Test("statements need a newline or a separator between them") {
+            let compiled = try GrammarParser(language: statementLanguage())
+            func failure(_ source: String) throws -> Diagnostic {
+                let result = Result { try compiled.parse(source) }
+                guard case .failure(GrammarParser.Failure.syntax(let diagnostic)) = result else {
+                    throw CountFailure.unexpected(source)
+                }
+                return diagnostic
+            }
+            func tags(_ source: String) throws -> Int {
+                let body: GrammarParser.Node = try compiled.parse(source)
+                return body.children.filter { $0.name == "tag" }.count
+            }
+            try Expect.equal(try tags("{ }"), 0, "none")
+            try Expect.equal(try tags("{ tag a }"), 1, "nothing after the last")
+            try Expect.equal(try tags("{ tag a; }"), 1, "a separator after the last")
+            try Expect.equal(try tags("{ tag a; tag b;tag c }"), 3, "on one line")
+            try Expect.equal(try tags("{ tag a\n tag b // tag x\n tag\nc\n}"), 3, "on lines, also within one and after a comment")
+            try Expect.equal(try tags("{ tag a;\n tag b\r\n; tag c }"), 3, "both")
+            try Expect.equal(try tags("{ tag { tag a; tag b }\n tag c }"), 2, "nested")
+
+            let missing = try failure("{ tag a; tag b tag c }")
+            try Expect.equal(missing.message, "Missing newline or ';' before 'tag'", "neither")
+            try Expect.equal(missing.utf8Range?.lowerBound.offset, 15, "at the next statement")
+            try Expect.true(missing.range != nil, "with its line and column")
+            try Expect.equal(
+                try failure("{ tag { tag a } tag b }").message, "Missing newline or ';' before 'tag'", "also after a block"
+            )
+            try Expect.equal(
+                try failure("{ tag a; ; }").message, "Expected literal 'tag' or literal '}'", "one separator, not listed"
+            )
+            try Expect.equal(try failure("{ tag a tag }").message.hasPrefix("Expected"), true, "a broken statement goes first")
+        }
         Test("unrecognized scalar is returned as lexical failure") {
             let compiled = try GrammarParser(language: language())
             do {
@@ -225,6 +258,20 @@ enum GrammarParsingTestCLI {
         ], terminals: [
             .init(name: "word", pattern: .regex("[a-z]+"))
         ], extras: [.pattern("[ \\n]+")], word: "word")
+    }
+
+    private static func statementLanguage() throws -> Grammar.Language {
+        try Grammar.Language(name: "statements", start: "body", productions: [
+            .init(name: "body", expression: .sequence([
+                .literal("{"), .statements(.symbol(.production("tag")), separators: [";"]), .literal("}")
+            ])),
+            .init(name: "tag", expression: .sequence([
+                .literal("tag"), .choice([.symbol(.production("body")), .symbol(.terminal("word"))])
+            ]))
+        ], terminals: [
+            .init(name: "word", pattern: .regex("[a-z]+")),
+            .init(name: "comment", pattern: .regex("//[^\\n]*"))
+        ], extras: [.pattern("[ \\r\\n]+"), .symbol(.terminal("comment"))], word: "word")
     }
 
     private static func emojiLanguage() throws -> Grammar.Language {

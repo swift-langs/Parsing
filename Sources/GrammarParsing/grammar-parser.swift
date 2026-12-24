@@ -247,6 +247,8 @@ public struct GrammarParser: Sendable {
             return repeated(expression(child, expectations), min: 0)
         case .repeat1(let child):
             return repeated(expression(child, expectations), min: 1)
+        case .statements(let child, let separators):
+            return statements(expression(child, expectations), separators: separators)
         case .field(let name, let child):
             return expression(child, expectations).map { $0.map { $0.withField(name) } }
         case .precedence:
@@ -257,15 +259,59 @@ public struct GrammarParser: Sendable {
         }
     }
 
+    /// A repetition that needs a separator or a newline before every part but the first. A missing
+    /// one is a committed failure: the text after it was read as another statement.
+    private func statements(
+        _ part: AnyTokenParser<[Node]>,
+        separators: [String]
+    ) -> AnyTokenParser<[Node]> {
+        // Not in "Expected …": it can come after any statement, so it would be in every message.
+        let separator = terminal(nil, expected: "separator", accepts: { _, raw in separators.contains(raw) })
+        let one = repeated(part, min: 0, limit: 1)
+        let choices = ["newline"] + separators.map { "'\($0)'" }
+        let missing = "Missing " + choices.dropLast().joined(separator: ", ") + " or " + choices.last!
+        return AnyTokenParser { cursor in
+            var current = cursor
+            var nodes: [Node] = []
+            var separated = true
+            while true {
+                switch one.parse(current) {
+                case .failure(let diagnostic):
+                    return .failure(diagnostic)
+                case .success(let matched, let next):
+                    guard next.index > current.index else { return .success(nodes, current) }
+                    if !separated, !current.startsLine {
+                        let word = (current.peek()?.string() ?? "").prefix { !$0.isWhitespace && $0 != "{" }
+                        return .failure(Diagnostic(
+                            "\(missing) before '\(word)'",
+                            utf8Range: current.currentUTF8Range,
+                            committed: true
+                        ))
+                    }
+                    nodes.append(contentsOf: matched)
+                    current = next
+                }
+                if case .success(let matched, let next) = separator.parse(current) {
+                    nodes.append(contentsOf: matched)
+                    current = next
+                    separated = true
+                } else {
+                    separated = false
+                }
+            }
+        }
+    }
+
     private func repeated(
         _ part: AnyTokenParser<[Node]>,
-        min: Int
+        min: Int,
+        limit: Int = .max
     ) -> AnyTokenParser<[Node]> {
         AnyTokenParser { cursor in
             var current = cursor
             var nodes: [Node] = []
             var count = 0
-            while true {
+            while count < limit {
                 switch part.parse(current) {
                 case .success(let matched, let next):
                     guard next.index > current.index else {
@@ -290,11 +336,12 @@ public struct GrammarParser: Sendable {
                     return count >= min ? .success(nodes, current) : .failure(diagnostic)
                 }
             }
+            return .success(nodes, current)
         }
     }
 
     private func terminal(
-        _ expectations: Expectations,
+        _ expectations: Expectations?,
         expected: String,
         accepts: @Sendable @escaping (String, String) -> Bool
     ) -> AnyTokenParser<[Node]> {
@@ -302,7 +349,7 @@ public struct GrammarParser: Sendable {
         return AnyTokenParser { cursor in
             guard case .grammar_terminal(let name, let raw)? = cursor.peek(),
                   accepts(name, raw) else {
-                expectations.record(expected, at: cursor)
+                expectations?.record(expected, at: cursor)
                 return .failure(Diagnostic(message, utf8Range: cursor.currentUTF8Range))
             }
             var next = cursor
@@ -325,6 +372,7 @@ public struct GrammarParser: Sendable {
             children.contains(where: hasPrecedence)
         case .optional(let child), .repeat0(let child), .repeat1(let child), .field(_, let child):
             hasPrecedence(child)
+        case .statements(let child, _): hasPrecedence(child)
         default: false
         }
     }
@@ -341,6 +389,8 @@ public struct GrammarParser: Sendable {
             for child in children { try collectPatterns(child, into: &result) }
         case .optional(let child), .repeat0(let child), .repeat1(let child),
              .field(_, let child), .precedence(_, _, let child):
+            try collectPatterns(child, into: &result)
+        case .statements(let child, _):
             try collectPatterns(child, into: &result)
         default:
             break
