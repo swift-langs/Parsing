@@ -190,6 +190,9 @@ enum GrammarParsingTestCLI {
             try Expect.equal(try tags("{ tag a;\n tag b\r\n; tag c }"), 3, "both")
             try Expect.equal(try tags("{ tag { tag a; tag b }\n tag c }"), 2, "nested")
 
+            let onOneLine = try compiled.parse("{ tag a; tag b; }")
+            try Expect.equal(onOneLine.children.map { $0.text ?? $0.name }, ["{", "tag", "tag", "}"], "a separator gives no node")
+
             let missing = try failure("{ tag a; tag b tag c }")
             try Expect.equal(missing.message, "Missing newline or ';' before 'tag'", "neither")
             try Expect.equal(missing.utf8Range?.lowerBound.offset, 15, "at the next statement")

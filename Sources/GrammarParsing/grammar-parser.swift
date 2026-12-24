@@ -260,7 +260,8 @@ public struct GrammarParser: Sendable {
     }
 
     /// A repetition that needs a separator or a newline before every part but the first. A missing
-    /// one is a committed failure: the text after it was read as another statement.
+    /// one is a committed failure: the text after it was read as another statement. A separator gives no
+    /// node, so a tree is the same with newlines and with separators.
     private func statements(
         _ part: AnyTokenParser<[Node]>,
         separators: [String]
@@ -291,8 +292,7 @@ public struct GrammarParser: Sendable {
                     nodes.append(contentsOf: matched)
                     current = next
                 }
-                if case .success(let matched, let next) = separator.parse(current) {
-                    nodes.append(contentsOf: matched)
+                if case .success(_, let next) = separator.parse(current) {
                     current = next
                     separated = true
                 } else {
