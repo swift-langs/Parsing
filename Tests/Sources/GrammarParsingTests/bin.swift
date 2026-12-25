@@ -12,14 +12,7 @@ import Testing
 @main
 enum GrammarParsingTestCLI {
     static func main() async {
-        let reporter = PlainTextTestReporter(
-            verbose: CommandLine.arguments.contains("--verbose"),
-            output: ClosureTestTextOutput { text in
-                FileHandle.standardOutput.write(Data(text.utf8))
-            }
-        )
-        let result = await TestRunner.run(suite, sink: reporter)
-        Foundation.exit(result.isFailure ? 1 : 0)
+        await TestCLI.run(suite)
     }
 
     static let suite = TestSuite("grammar-native-parsing") {
